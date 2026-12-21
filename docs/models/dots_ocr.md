@@ -48,8 +48,8 @@
     default `--online-mxfp8` falls back to BF16 `PreparedVarlenAttention` on
     SM103/SM121, while explicit `*-fp8vit` scopes are rejected at admission on
     non-SM120 GPUs.
-  - SM121, SM103, CUDA Green Context partitioned serving, and `--reuse-weights`
-    qualification remain open in [docs/TODO.txt](../TODO.txt).
+  - SM121 MXFP8 serving, SM103, CUDA Green Context partitions and
+    `--reuse-weights` remain open in [docs/TODO.txt](../TODO.txt).
 - **Frontend and template:** `frontend.py` validates checkpoint tokenizer IDs
   and `generation_config.json` `eos_token_id` (`[151643, 151672, 151673]`),
   strips the outer `<|img|>` / `<|endofimg|>` wrapper around `<|imgpad|>` for
@@ -58,3 +58,25 @@
   marker is missing).
 - **Flags:** `--online-mxfp8`, `--online-mxfp8-scope`,
   `--language-model-only`, `--image-concurrency`, `--native-dense-activations`.
+
+## DGX Spark (GB10, SM121) BF16 image serving
+
+Use BF16 weights, KV and vision attention with the 16,384-token context.
+BF16 uses the layer-by-layer decoder even for a single request. The
+SM121 serving profile excludes the MXFP8 decode megakernel and SM120 FP8
+vision attention. The exported recipe fixes temperature at `0.1`. Omit
+the request temperature to use that value.
+
+On one GB10 GPU, `qualify.disposable_replay` passes on 34 graphs with the
+`0xa5` and `0x5a` scratch fills. Use the same preparation flags for replay
+and export. After export, set `CORE` to the printed cache entry and run
+the server command with a trusted local publisher.
+
+```bash
+args=(dots-ocr --gpus 0 --max-concurrency 4 --image-concurrency 4
+      --prefill-chunk-size 2048 --compile-workers 1 --autotune-effort off)
+.venv/bin/python -m qualify.disposable_replay "${args[@]}" --output dots-ocr-gb10.json
+.venv/bin/ignition export "${args[@]}"
+flare run "${CORE:?Set CORE to the exported cache entry}" --gpus 0 --verify-weights \
+  --max-concurrency 4 --memory-limit 16g --host 127.0.0.1 --port 18081 --no-advertise
+```
