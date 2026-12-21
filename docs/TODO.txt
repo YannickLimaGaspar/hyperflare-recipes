@@ -1,5 +1,8 @@
-[ ] Qualify `nemotron_parse` (`nvidia/Nemotron-3.5-Parse`) on SM103 and SM121
-    (non-FP8-TMA ViT fallback) and collapse temporary compatibility probes
+[ ] Qualify `nemotron_parse` (`nvidia/Nemotron-3.5-Parse`) on SM103 with
+    BF16 vision attention. Check end-to-end BF16 vision parity on SM121 beyond
+    the decode checks and serving profile in `docs/models/nemotron.md`.
+
+[ ] Remove the `nemotron_parse` compatibility probes
     (`_RECIPE_SUPPORTS_MATCHES_CONFIG` and `getattr(p, "NEMOTRON_PARSE_IMAGE_*", None)`)
     now that `NVIDIA/hyperflare-inference#1297` has landed.
 

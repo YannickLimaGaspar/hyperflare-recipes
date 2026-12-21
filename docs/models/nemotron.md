@@ -68,7 +68,7 @@ budget). Supports `ignition bench nemotron-bolt-24gb` at TP1.
 
 ## Nemotron-3.5-Parse document OCR recipe (`nemotron_parse`)
 
-Single-GPU SM120 recipe for `nvidia/Nemotron-3.5-Parse` (`RadioMBartPrefixForCausalLM`,
+Single-GPU SM120/SM121 recipe for `nvidia/Nemotron-3.5-Parse` (`RadioMBartPrefixForCausalLM`,
 16,384-token context, 128-token pages, default concurrency 64, 4,096-token prefill
 chunks, 1-step native MTP speculation, and greedy OCR sampling defaults
 `SamplingDefaults(temperature=0.01, top_p=1.0, top_k=1, repetition_penalty=1.1)`
@@ -77,7 +77,7 @@ matching the official `generation_config.json` and model card).
 - **Checkpoints:**
   - `nemotron-3.5-parse` / `nemotron-parse`: `nvidia/Nemotron-3.5-Parse`
     (`c06ae3d0360b0c7ad02dd2c8ca678eb8d379f423`, 2.35 GiB stored / 1.21 GiB device,
-    TP1 SM120). Architecture-compatible fine-tuned checkpoints are matched via
+    TP1 SM120/SM121). Architecture-compatible fine-tuned checkpoints are matched via
     `matches_nemotron_parse_config`.
 - **Architecture and execution:**
   - **Vision tower (`vision.py`):** 27-layer C-RADIOv4-SO400M (`H=1152`, 16 heads
@@ -109,5 +109,28 @@ matching the official `generation_config.json` and model card).
 - **Qualification:** Qualified at TP1 on SM120 (RTX PRO 6000 Blackwell) across
   Layer 1 CPU tests, Layer 2 CUDA kernel/megakernel clamp and real-checkpoint
   parity tests, 69-graph `qualify/disposable_replay.py` sentinel replay, and
-  Layer 3 `ignition export` + live `flare run` document OCR serving. SM103 and
-  SM121 have not been qualified yet.
+  Layer 3 `ignition export` + live `flare run` document OCR serving. SM103 remains
+  unqualified.
+
+### DGX Spark (GB10, SM121) BF16 image serving
+
+Use BF16 vision attention, BF16 KV and the default one-step MTP head with
+the 16,384-token context. The image frontend requires the Nemotron Parse
+layout and preprocessing contracts from `NVIDIA/hyperflare-inference#1297`.
+The SM121 profile covers speculative graph replay and image serving.
+Real-checkpoint tests cover width-two decode and MTP logit finiteness.
+Full vision parity and MXFP8 serving remain unqualified on GB10.
+
+On one GB10 GPU, `qualify.disposable_replay` passes on 35 graphs with the
+`0xa5` and `0x5a` scratch fills. Use the same preparation flags for replay
+and export. After export, set `CORE` to the printed cache entry and run
+the server command with a trusted local publisher.
+
+```bash
+args=(nemotron-3.5-parse --gpus 0 --max-concurrency 4 --image-concurrency 4
+      --prefill-chunk-size 2048 --compile-workers 1 --autotune-effort off)
+.venv/bin/python -m qualify.disposable_replay "${args[@]}" --output nemotron-3.5-parse-gb10.json
+.venv/bin/ignition export "${args[@]}"
+flare run "${CORE:?Set CORE to the exported cache entry}" --gpus 0 --verify-weights \
+  --max-concurrency 4 --memory-limit 12g --host 127.0.0.1 --port 18081 --no-advertise
+```

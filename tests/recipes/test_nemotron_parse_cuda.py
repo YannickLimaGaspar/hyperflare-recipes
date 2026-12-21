@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Copyright (c) 2026 Flare community contributors
 # SPDX-License-Identifier: Apache-2.0
 
-"""SM120 CUDA parity and reduced-grid cooperative clamping tests for Nemotron-3.5-Parse."""
+"""SM120/SM121 CUDA parity and reduced-grid cooperative clamping tests for Nemotron-3.5-Parse."""
 
 from __future__ import annotations
 
@@ -520,6 +520,12 @@ def test_nemotron_parse_radio_sm120_fp8_attn():
     cu = torch.tensor([0, 192], dtype=torch.int32, device=device)
 
     cute_radio_qkv_split_fp8_pad128(qkv, q_fp8, k_fp8, v_fp8)
+    if torch.cuda.get_device_capability(device) != (12, 0):
+        with pytest.raises(RuntimeError, match="requires SM120"):
+            cute_radio_sm120_fp8_attn(q_fp8, k_fp8, v_fp8, cu, tmp_128, out_1152, 192)
+        assert torch.isnan(out_1152).all() and torch.isnan(tmp_128).all()
+        return
+
     cute_radio_sm120_fp8_attn(q_fp8, k_fp8, v_fp8, cu, tmp_128, out_1152, 192)
     torch.cuda.synchronize(device)
 
@@ -541,17 +547,13 @@ def test_nemotron_parse_radio_sm120_fp8_attn():
     torch.testing.assert_close(out_1152[10:192].float(), out_ref[10:192], atol=8e-2, rtol=5e-2)
 
 
-def test_nemotron_parse_real_checkpoint_parity_and_disposable_isolation():
-    """Verify real-checkpoint ModelWeights.load, ViT (BF16 & FP8-TMA), 10L decoder, MTP, and persistent scratch."""
+@pytest.fixture(scope="module")
+def nemotron_parse_checkpoint():
     from pathlib import Path
+
+    from hyperflare_recipes.recipes.nemotron_parse import config as np_cfg, weights as np_w
+    from hyperflare_recipes.recipes.nemotron_parse.cute_kernels import precompile_all
     from ignition.preparation.checkpoint import inspect_indexed_checkpoint
-    from hyperflare_recipes.recipes.nemotron_parse import config as np_cfg, pool as np_pool, weights as np_w
-    from hyperflare_recipes.recipes.nemotron_parse.cute_kernels import (
-        cute_radio_pos_and_cls,
-        cute_radio_qkv_split_fp8_pad128,
-        cute_radio_sm120_fp8_attn,
-        precompile_all,
-    )
 
     snap = Path(os.environ.get("FLARE_NEMOTRON_PARSE_SNAPSHOT", "/data/cz_ocr_dataset/models/nemotron-parse"))
     if not (snap / "model.safetensors").is_file():
@@ -561,13 +563,28 @@ def test_nemotron_parse_real_checkpoint_parity_and_disposable_isolation():
         )
 
     device = torch.device("cuda", 0)
-    precompile_all(device, fp8_vision_attn=True)
+    precompile_all(device, fp8_vision_attn=torch.cuda.get_device_capability(device) == (12, 0))
     cfg = np_cfg.NemotronParseConfig.load(snap, vision=True, mtp=True, kv_dtype="bfloat16")
     manifest = inspect_indexed_checkpoint(snap)
     weights = np_w.ModelWeights.load(manifest, cfg, device, vision=True, mtp=True)
     assert weights.vision is not None and weights.draft is not None and weights.stacked_llm is not None
 
-    # 1. Real-checkpoint C-RADIOv4-SO400M 27-block BF16 vs SM120 FP8-TMA parity on a crisp synthetic page.
+    return device, cfg, weights
+
+
+def test_nemotron_parse_real_checkpoint_radio_fp8_parity(nemotron_parse_checkpoint):
+    """Compare SM120 FP8 attention with BF16 SDPA across all 27 C-RADIO blocks."""
+    from hyperflare_recipes.recipes.nemotron_parse import config as np_cfg
+    from hyperflare_recipes.recipes.nemotron_parse.cute_kernels import (
+        cute_radio_pos_and_cls,
+        cute_radio_qkv_split_fp8_pad128,
+        cute_radio_sm120_fp8_attn,
+    )
+
+    device, _, weights = nemotron_parse_checkpoint
+    if torch.cuda.get_device_capability(device) != (12, 0):
+        pytest.skip("FP8 C-RADIO attention parity requires SM120")
+
     gen = torch.Generator(device=device).manual_seed(99)
     gh, gw = 16, 16
     n_p = gh * gw
@@ -619,7 +636,12 @@ def test_nemotron_parse_real_checkpoint_parity_and_disposable_isolation():
     vit_cos = F.cosine_similarity(x_fp8[10:].float().flatten(), x_bf16[10:].float().flatten(), dim=0).item()
     assert vit_cos >= 0.975, f"real-checkpoint C-RADIOv4 27-block cumulative FP8-TMA ViT parity too low: {vit_cos:.6f}"
 
-    # 2. Real-checkpoint 10L megakernel W=2 decode/MTP verify parity + persistent zeroed scratch reuse across 3 steps.
+
+def test_nemotron_parse_real_checkpoint_parity_and_disposable_isolation(nemotron_parse_checkpoint):
+    """Check width-two decode parity, MTP logits and scratch reuse across three steps."""
+    from hyperflare_recipes.recipes.nemotron_parse import config as np_cfg, pool as np_pool
+
+    device, cfg, weights = nemotron_parse_checkpoint
     pool = np_pool.ContinuationPool.for_model(cfg, slots=2, pages=4, device=device)
     k_caches = tuple(pool.attention(li, cfg)[0] for li in range(np_mg.NUM_LAYERS))
     v_caches = tuple(pool.attention(li, cfg)[1] for li in range(np_mg.NUM_LAYERS))
