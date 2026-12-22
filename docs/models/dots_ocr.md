@@ -39,8 +39,9 @@
     and GPUs/partitions with fewer than 2 active compute SMs use the
     layer-by-layer decoder path.
 - **Hardware gating and qualification:**
-  - Presently qualified on single-GPU SM120 (NVIDIA RTX PRO 6000 Blackwell) for
-    both BF16 and `--online-mxfp8` (`bf16kv-fp8vit`).
+  - Single-GPU SM120 (NVIDIA RTX PRO 6000 Blackwell) is qualified for BF16
+    and `--online-mxfp8` (`bf16kv-fp8vit`). On SM121 (DGX Spark), only
+    BF16 image serving is qualified.
   - On SM103, fused pre-encoded MXFP8 projections and the SM120/SM121 decode
     megakernel are disabled so `--online-mxfp8` falls back to `PreparedRMSNorm`
     + `QuantizedProjection` and layer-by-layer decoding.
@@ -61,16 +62,23 @@
 
 ## DGX Spark (GB10, SM121) BF16 image serving
 
-Use BF16 weights, KV and vision attention with the 16,384-token context.
-BF16 uses the layer-by-layer decoder even for a single request. The
-SM121 serving profile excludes the MXFP8 decode megakernel and SM120 FP8
-vision attention. The exported recipe fixes temperature at `0.1`. Omit
-the request temperature to use that value.
+Use BF16 weights, KV cache and vision attention with the 16,384-token
+context. The stock recipe fixes temperature at `0.1`. Omit the request
+temperature to use that value.
 
-On one GB10 GPU, `qualify.disposable_replay` passes on 34 graphs with the
-`0xa5` and `0x5a` scratch fills. Use the same preparation flags for replay
-and export. After export, set `CORE` to the printed cache entry and run
-the server command with a trusted local publisher.
+BF16 exports contain no stacked MXFP8 weights, so decoding runs layer by
+layer even at batch size one. With `--online-mxfp8`, SM121 can use the
+decode megakernel at batch size one when the cooperative launch requirements
+are met. MXFP8 serving remains unqualified on GB10. FP8 vision attention
+requires SM120.
+
+On one GB10 GPU with `NVIDIA/hyperflare-inference@21b6e4b6` and
+`local-inference-lab/flashinfer@84fa0d61`, all 34 graphs in the BF16
+export configuration passed `qualify.disposable_replay` with the `0xa5`
+and `0x5a` scratch fills.
+Use the same preparation flags for replay and export. After export, set
+`CORE` to the printed cache entry and run the server command with a
+trusted local publisher.
 
 ```bash
 args=(dots-ocr --gpus 0 --max-concurrency 4 --image-concurrency 4
