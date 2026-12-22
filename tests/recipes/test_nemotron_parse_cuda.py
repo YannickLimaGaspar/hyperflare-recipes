@@ -20,10 +20,13 @@ from b12x.quantization import mxfp8
 from b12x.quantization.mxfp8 import quantize_mxfp8_rows_torch
 from hyperflare_recipes.recipes.nemotron_parse import cute_decode_megakernel as np_mg
 
+_CUDA_CAPABILITY = (
+    torch.cuda.get_device_capability(0)
+    if os.environ.get("FLARE_RUN_CUDA_TESTS") == "1" and torch.cuda.is_available()
+    else (0, 0)
+)
 pytestmark = pytest.mark.skipif(
-    os.environ.get("FLARE_RUN_CUDA_TESTS") != "1"
-    or not torch.cuda.is_available()
-    or torch.cuda.get_device_capability(0)[0] < 12,
+    _CUDA_CAPABILITY[0] < 12,
     reason="requires FLARE_RUN_CUDA_TESTS=1 on SM120+ CUDA GPU",
 )
 
@@ -563,7 +566,7 @@ def nemotron_parse_checkpoint():
         )
 
     device = torch.device("cuda", 0)
-    precompile_all(device, fp8_vision_attn=torch.cuda.get_device_capability(device) == (12, 0))
+    precompile_all(device, fp8_vision_attn=_CUDA_CAPABILITY == (12, 0))
     cfg = np_cfg.NemotronParseConfig.load(snap, vision=True, mtp=True, kv_dtype="bfloat16")
     manifest = inspect_indexed_checkpoint(snap)
     weights = np_w.ModelWeights.load(manifest, cfg, device, vision=True, mtp=True)
@@ -572,6 +575,7 @@ def nemotron_parse_checkpoint():
     return device, cfg, weights
 
 
+@pytest.mark.skipif(_CUDA_CAPABILITY != (12, 0), reason="FP8 C-RADIO attention parity requires SM120")
 def test_nemotron_parse_real_checkpoint_radio_fp8_parity(nemotron_parse_checkpoint):
     """Compare SM120 FP8 attention with BF16 SDPA across all 27 C-RADIO blocks."""
     from hyperflare_recipes.recipes.nemotron_parse import config as np_cfg
@@ -582,8 +586,6 @@ def test_nemotron_parse_real_checkpoint_radio_fp8_parity(nemotron_parse_checkpoi
     )
 
     device, _, weights = nemotron_parse_checkpoint
-    if torch.cuda.get_device_capability(device) != (12, 0):
-        pytest.skip("FP8 C-RADIO attention parity requires SM120")
 
     gen = torch.Generator(device=device).manual_seed(99)
     gh, gw = 16, 16

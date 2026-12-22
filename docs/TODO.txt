@@ -2,9 +2,10 @@
     BF16 vision attention. Check end-to-end BF16 vision parity on SM121 beyond
     the decode checks and serving profile in `docs/models/nemotron.md`.
 
-[ ] Remove the `nemotron_parse` compatibility probes
-    (`_RECIPE_SUPPORTS_MATCHES_CONFIG` and `getattr(p, "NEMOTRON_PARSE_IMAGE_*", None)`)
-    now that `NVIDIA/hyperflare-inference#1297` has landed.
+[ ] Remove the `nemotron_parse` compatibility probes for `Recipe.matches_config`
+    and the image preparation and layout enums once the minimum supported
+    `ignition` version provides all three. Verify checkpoint matching and
+    image preparation with that version.
 
 [ ] Qualify `dots_ocr` (`dots-studio/dots.mocr`, BF16 and `--online-mxfp8`) on
     SM121 (GB10), SM103 (GB300, verifying fallback from SM12x fused MXFP8

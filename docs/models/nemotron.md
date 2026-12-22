@@ -115,16 +115,19 @@ matching the official `generation_config.json` and model card).
 ### DGX Spark (GB10, SM121) BF16 image serving
 
 Use BF16 vision attention, BF16 KV and the default one-step MTP head with
-the 16,384-token context. The image frontend requires the Nemotron Parse
-layout and preprocessing contracts from `NVIDIA/hyperflare-inference#1297`.
+the 16,384-token context. Use matching Ignition and Helios builds with
+`NEMOTRON_PARSE_IMAGE_PREPARATION` and `NEMOTRON_PARSE_IMAGE_LAYOUT`
+support (included in `NVIDIA/hyperflare-inference@e25e3efb`).
 The SM121 profile covers speculative graph replay and image serving.
 Real-checkpoint tests cover width-two decode and MTP logit finiteness.
 Full vision parity and MXFP8 serving remain unqualified on GB10.
 
 On one GB10 GPU, `qualify.disposable_replay` passes on 35 graphs with the
 `0xa5` and `0x5a` scratch fills. Use the same preparation flags for replay
-and export. After export, set `CORE` to the printed cache entry and run
-the server command with a trusted local publisher.
+and export. The example uses `--autotune-effort off` for heuristic kernel
+selection. To tune kernels, use `--autotune-effort default` or
+`--autotune-effort audit` for both steps. After export, set `CORE` to the
+printed cache entry and run the server command with a trusted local publisher.
 
 ```bash
 args=(nemotron-3.5-parse --gpus 0 --max-concurrency 4 --image-concurrency 4
