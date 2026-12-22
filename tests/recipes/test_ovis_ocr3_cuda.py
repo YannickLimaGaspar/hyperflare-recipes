@@ -1047,7 +1047,7 @@ def test_ovis_ocr3_attn_output_gate_and_mxfp8():
     assert (sm_out != 0).all()
 
 
-@pytest.mark.parametrize(("mxfp8_vit", "use_fp8_attn"), [(False, False), (True, True)])
+@pytest.mark.parametrize(("mxfp8_vit", "use_fp8_attn"), [(False, False), (True, False), (True, True)])
 def test_ovis_ocr3_prepared_vision_module_end_to_end(mxfp8_vit: bool, use_fp8_attn: bool):
     """Exercise PreparedVision across all 12 ViT blocks + 2x2 Spatial PatchMerger."""
     device = torch.device("cuda", 0)
