@@ -291,7 +291,7 @@ def test_decode_megakernel_compiles_once_and_matches_across_clamped_grids(monkey
     active_sms = get_active_sm_count(device)
     compiled_mg, full_ctas = mg.get_compiled_megakernel(device, 1, kv_fp8, max_pos, page_table.stride(0))
     assert full_ctas == mg.optimal_num_ctas(device, 1, compiled=compiled_mg)
-    assert full_ctas == active_sms * 2, f"expected verified 2 CTAs/SM on SM120, got {full_ctas} for {active_sms} SMs"
+    assert full_ctas == active_sms * 2, f"expected 2 CTAs/SM, got {full_ctas} for {active_sms} SMs"
     half_ctas = max(mg.MEGAKERNEL_MIN_CTAS, active_sms)
     test_grids = []
     for g in (full_ctas, half_ctas, 32, mg.MEGAKERNEL_MIN_CTAS):
@@ -515,7 +515,7 @@ def test_decode_megakernel_torch_compile_fullgraph_no_breaks():
     assert torch.isfinite(res_c).all()
 
 
-@pytest.mark.parametrize("patches", [64, PATCH_CAPACITIES[0]])
+@pytest.mark.parametrize("patches", [64, 20 * 24, PATCH_CAPACITIES[0]])
 def test_dots_ocr_auxiliary_cute_kernels_parity(patches: int):
     device = torch.device("cuda", 0)
     torch.cuda.set_device(device)
@@ -526,10 +526,15 @@ def test_dots_ocr_auxiliary_cute_kernels_parity(patches: int):
     pixels = torch.randn((p, 1176), generator=gen, device=device, dtype=torch.float32)
     positions = torch.randint(0, 32, (p, 2), generator=gen, device=device, dtype=torch.int64)
     inv_freq = 1.0 / (10000.0 ** (torch.arange(0, 64, 2, dtype=torch.float32, device=device) / 64.0))
-    out_588 = torch.empty((p, 588), dtype=torch.bfloat16, device=device)
-    cos = torch.empty((p, 64), dtype=torch.float32, device=device)
-    sin = torch.empty((p, 64), dtype=torch.float32, device=device)
+    # A 20 x 24 patch grid leaves 32 unused rows in the first capture bucket.
+    capacity = PATCH_CAPACITIES[0]
+    patch_buf = torch.full((capacity, 588), torch.nan, dtype=torch.bfloat16, device=device)
+    cos_buf = torch.full((capacity, 64), torch.nan, dtype=torch.float32, device=device)
+    sin_buf = torch.full_like(cos_buf, torch.nan)
+    out_588, cos, sin = patch_buf[:p], cos_buf[:p], sin_buf[:p]
     cute_vision_patch_and_rope2d(pixels, positions, inv_freq, out_588, cos, sin)
+    for buf in (patch_buf, cos_buf, sin_buf):
+        assert torch.isnan(buf[p:]).all()
     ref_588 = pixels.view(p, 3, 2, 196)[:, :, 0, :].reshape(p, 588).to(torch.bfloat16)
     ref_angles = torch.cat([positions[:, 0:1].float() * inv_freq, positions[:, 1:2].float() * inv_freq], dim=-1)
     assert torch.equal(out_588, ref_588)

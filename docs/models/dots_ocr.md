@@ -75,7 +75,10 @@ requires SM120.
 On one GB10 GPU with `NVIDIA/hyperflare-inference@21b6e4b6` and
 `local-inference-lab/flashinfer@84fa0d61`, all 34 graphs in the BF16
 export configuration passed `qualify.disposable_replay` with the `0xa5`
-and `0x5a` scratch fills.
+and `0x5a` scratch fills. The 34 graphs comprise 10 vision graphs,
+5 prefill and 4 terminal prefill graphs, plus 5 graphs (decode, resume,
+init, restore and snapshot) for each batch capacity of 1, 2 and 4.
+
 Use the same preparation flags for replay and export. After export, set
 `CORE` to the printed cache entry and run the server command with a
 trusted local publisher.
